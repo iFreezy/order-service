@@ -6,31 +6,58 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	ccatalog "github.com/iFreezy/order-service/internal/app/client/catalog"
 	"github.com/iFreezy/order-service/internal/app/entity"
 	"github.com/iFreezy/order-service/internal/app/repository"
 	"github.com/iFreezy/order-service/internal/app/service"
+	catalogv1 "github.com/iFreezy/order-service/internal/pkg/grpc/gen/catalog/v1"
 )
 
-type srv struct{ repoOrder repository.Order }
+type srv struct {
+	repoOrder   repository.Order
+	catalogGrpc ccatalog.Client
+}
 
-func NewService(repo repository.Order) service.Order { return &srv{repoOrder: repo} }
+func NewService(repo repository.Order, catalog ccatalog.Client) service.Order {
+	return &srv{repoOrder: repo, catalogGrpc: catalog}
+}
+
 func (s *srv) Create(ctx context.Context, req entity.RequestOrderCreate) (entity.Order, error) {
+	guids := make([]string, len(req.Items))
+	for i, item := range req.Items {
+		guids[i] = item.ProductGUID.String()
+	}
+	products, err := s.catalogGrpc.GetProducts(ctx, &catalogv1.GetProductsRequest{Guids: guids})
+	if err != nil {
+		return entity.Order{}, err
+	}
+	if len(products.GetMissingGuids()) > 0 {
+		return entity.Order{}, entity.ErrIncorrectParameters
+	}
+
+	prices := make(map[string]int64, len(products.GetProducts()))
+	for _, product := range products.GetProducts() {
+		prices[product.GetGuid()] = product.GetPrice()
+	}
+
 	now := time.Now()
 	guid, err := uuid.NewV4()
 	if err != nil {
 		return entity.Order{}, err
 	}
 	order := entity.Order{GUID: guid, UserGUID: req.UserGUID, Currency: req.Currency, Status: "pending", CreatedAt: now, UpdatedAt: now, Items: make([]entity.OrderItem, 0, len(req.Items))}
-	for _, item := range req.Items {
-		if item.Quantity <= 0 || item.Quantity > math.MaxInt32 || item.UnitPrice <= 0 || item.UnitPrice > (math.MaxInt64-order.TotalPrice)/int64(item.Quantity) {
+	for i, item := range req.Items {
+		unitPrice, ok := prices[guids[i]]
+		if !ok || item.Quantity <= 0 || item.Quantity > math.MaxInt32 || unitPrice <= 0 ||
+			unitPrice > (math.MaxInt64-order.TotalPrice)/int64(item.Quantity) {
 			return entity.Order{}, entity.ErrIncorrectParameters
 		}
 		itemGUID, genErr := uuid.NewV4()
 		if genErr != nil {
 			return entity.Order{}, genErr
 		}
-		order.TotalPrice += int64(item.Quantity) * item.UnitPrice
-		order.Items = append(order.Items, entity.OrderItem{GUID: itemGUID, OrderGUID: guid, ProductGUID: item.ProductGUID, Quantity: item.Quantity, UnitPrice: item.UnitPrice, CreatedAt: now, UpdatedAt: now})
+		order.TotalPrice += int64(item.Quantity) * unitPrice
+		order.Items = append(order.Items, entity.OrderItem{GUID: itemGUID, OrderGUID: guid, ProductGUID: item.ProductGUID, Quantity: item.Quantity, UnitPrice: unitPrice, CreatedAt: now, UpdatedAt: now})
 	}
 	if err = s.repoOrder.Create(ctx, order); err != nil {
 		return entity.Order{}, err

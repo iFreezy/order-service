@@ -9,7 +9,10 @@ import (
 	"reflect"
 	"sync"
 	"syscall"
+	"time"
 
+	ccatalog "github.com/iFreezy/order-service/internal/app/client/catalog"
+	cgrpc "github.com/iFreezy/order-service/internal/app/client/catalog/grpc"
 	"github.com/iFreezy/order-service/internal/app/config"
 	rhandler "github.com/iFreezy/order-service/internal/app/handler/http"
 	rhealth "github.com/iFreezy/order-service/internal/app/handler/http/health"
@@ -24,6 +27,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v2"
+	"google.golang.org/grpc"
 )
 
 type Builder struct {
@@ -36,10 +40,12 @@ type Builder struct {
 	chErrors chan error
 	signals  chan os.Signal
 
-	connPostgres *rcpostgres.Client
-	orderRepo    repository.Order
-	orderService service.Order
-	orderHandler rhandler.Order
+	catalogV1Client ccatalog.Client
+	catalogGrpcConn *grpc.ClientConn
+	connPostgres    *rcpostgres.Client
+	orderRepo       repository.Order
+	orderService    service.Order
+	orderHandler    rhandler.Order
 
 	healthHandler rhandler.Health
 
@@ -102,10 +108,26 @@ func (b *Builder) BuildRepoOrder() {
 		b.orderRepo = porder.NewRepo(b.connPostgres)
 	}, b.connPostgres)
 }
+func (b *Builder) BuildClientGrpcCatalogV1() {
+	b.exec(func(b *Builder) {
+		b.catalogV1Client, b.catalogGrpcConn, b.err = cgrpc.NewClient(b.cfg.Client.Catalog.GrpcAddress)
+		if b.err != nil {
+			b.err = fmt.Errorf("create catalog gRPC client: %w", b.err)
+			return
+		}
+		processor.WatchForShutdown(b.ctx, &b.wg, b.catalogGrpcConn)
+		ctx, cancel := context.WithTimeout(b.ctx, 5*time.Second)
+		defer cancel()
+		if err := b.catalogV1Client.Ping(ctx); err != nil {
+			b.err = fmt.Errorf("ping catalog gRPC: %w", err)
+		}
+	}, b.cfg)
+}
+
 func (b *Builder) BuildServiceOrder() {
 	b.exec(func(b *Builder) {
-		b.orderService = sorder.NewService(b.orderRepo)
-	}, b.orderRepo)
+		b.orderService = sorder.NewService(b.orderRepo, b.catalogV1Client)
+	}, b.orderRepo, b.catalogV1Client)
 }
 func (b *Builder) BuildHandlerHttpOrder() {
 	b.exec(func(b *Builder) {

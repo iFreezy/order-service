@@ -41,7 +41,6 @@ type RequestOrderCreate struct {
 type RequestOrderItemCreate struct {
 	ProductGUID uuid.UUID `json:"product_guid" binding:"required"`
 	Quantity    int       `json:"quantity" binding:"required,gt=0,lte=2147483647"`
-	UnitPrice   int64     `json:"unit_price" binding:"required,gt=0"`
 }
 type RequestOrderUpdate struct {
 	Status string `json:"status" binding:"required,max=32"`
