@@ -17,6 +17,7 @@ func cmdWebServer(cCtx *cli.Context) error {
 	b.BuildConfig()
 	b.BuildRepoConnPostgres()
 	b.BuildRepoOrder()
+	b.BuildClientGrpcCatalogV1()
 	b.BuildServiceOrder()
 	b.BuildHandlerHttpOrder()
 	b.BuildProcHttp()

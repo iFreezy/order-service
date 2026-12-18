@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	ccatalog "github.com/iFreezy/order-service/internal/app/client/catalog"
 	"github.com/iFreezy/order-service/internal/app/config/section"
 	"github.com/iFreezy/order-service/internal/app/entity"
 	rhealth "github.com/iFreezy/order-service/internal/app/handler/http/health"
@@ -18,7 +19,17 @@ import (
 	rcpostgres "github.com/iFreezy/order-service/internal/app/repository/conn/postgres"
 	porder "github.com/iFreezy/order-service/internal/app/repository/order"
 	sorder "github.com/iFreezy/order-service/internal/app/service/order"
+	catalogv1 "github.com/iFreezy/order-service/internal/pkg/grpc/gen/catalog/v1"
 )
+
+type orderTestCatalog struct{ ccatalog.Client }
+
+func (orderTestCatalog) GetProducts(_ context.Context, _ *catalogv1.GetProductsRequest) (*catalogv1.GetProductsResponse, error) {
+	return &catalogv1.GetProductsResponse{Products: []*catalogv1.Product{
+		{Guid: "aaaa0000-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Price: 1500},
+		{Guid: "bbbb0000-bbbb-bbbb-bbbb-bbbbbbbbbbbb", Price: 3000},
+	}}, nil
+}
 
 func TestOrderCRUDPostgres(t *testing.T) {
 	address := os.Getenv("ORDER_TEST_POSTGRES_ADDRESS")
@@ -35,7 +46,7 @@ func TestOrderCRUDPostgres(t *testing.T) {
 		}
 	})
 	repo := porder.NewRepo(conn)
-	proc := NewHTTP(rhealth.NewHandler(), horder.NewHandler(sorder.NewService(repo)), section.ProcessorWebServer{}).(*httpProc)
+	proc := NewHTTP(rhealth.NewHandler(), horder.NewHandler(sorder.NewService(repo, orderTestCatalog{})), section.ProcessorWebServer{}).(*httpProc)
 	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -50,7 +61,7 @@ func TestOrderCRUDPostgres(t *testing.T) {
 		return w
 	}
 	user := uuid.Must(uuid.NewV4())
-	body := `{"user_guid":"` + user.String() + `","currency":"USD","items":[{"product_guid":"aaaa0000-aaaa-aaaa-aaaa-aaaaaaaaaaaa","quantity":2,"unit_price":1500},{"product_guid":"bbbb0000-bbbb-bbbb-bbbb-bbbbbbbbbbbb","quantity":1,"unit_price":3000}]}`
+	body := `{"user_guid":"` + user.String() + `","currency":"USD","items":[{"product_guid":"aaaa0000-aaaa-aaaa-aaaa-aaaaaaaaaaaa","quantity":2,"unit_price":1},{"product_guid":"bbbb0000-bbbb-bbbb-bbbb-bbbbbbbbbbbb","quantity":1}]}`
 	created := request(http.MethodPost, "/v1/order/create", body, http.StatusCreated)
 	var order entity.ResponseOrderGet
 	if err := json.Unmarshal(created.Body.Bytes(), &order); err != nil {
@@ -100,7 +111,7 @@ func TestOrderCRUDPostgres(t *testing.T) {
 	if strings.TrimSpace(empty.Body.String()) != `{"data":[]}` {
 		t.Fatalf("empty list: %s", empty.Body)
 	}
-	for _, invalid := range []string{`{"currency":"US","items":[]}`, `{"currency":"USD","items":[{"product_guid":"00000000-0000-0000-0000-000000000000","quantity":1,"unit_price":1}]}`, strings.Replace(body, "\"quantity\":2", "\"quantity\":0", 1), strings.Replace(body, "\"unit_price\":1500", "\"unit_price\":9223372036854775807", 1), "{", "null"} {
+	for _, invalid := range []string{`{"currency":"US","items":[]}`, `{"currency":"USD","items":[{"product_guid":"00000000-0000-0000-0000-000000000000","quantity":1}]}`, strings.Replace(body, "\"quantity\":2", "\"quantity\":0", 1), "{", "null"} {
 		request(http.MethodPost, "/v1/order/create", invalid, http.StatusBadRequest)
 	}
 	request(http.MethodGet, "/v1/order/not-a-uuid", "", http.StatusBadRequest)

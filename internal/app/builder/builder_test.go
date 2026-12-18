@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/iFreezy/order-service/internal/app/processor"
-	sorder "github.com/iFreezy/order-service/internal/app/service/order"
+	"github.com/iFreezy/order-service/internal/app/service"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v2"
@@ -35,11 +35,13 @@ func TestNewBuilderInitializesLifecycleAndHealth(t *testing.T) {
 	}
 }
 
+type testOrderService struct{ service.Order }
+
 func TestBuildProcHTTPDoesNotRequirePostgres(t *testing.T) {
 	b, _ := newTestBuilder(t, t.Context())
 	defer b.stop()
 	b.cfg.Processor.WebServer.ListenPort = 0
-	b.orderService = sorder.NewService(nil)
+	b.orderService = testOrderService{}
 	b.BuildHandlerHttpOrder()
 	b.BuildProcHttp()
 	if b.err != nil || len(b.processors) != 1 {
@@ -127,6 +129,7 @@ func TestBuildConfigAndPostgresFailure(t *testing.T) {
 	t.Setenv("APP_REPOSITORY_POSTGRES_USERNAME", "order_test")
 	t.Setenv("APP_REPOSITORY_POSTGRES_PASSWORD", "order_test")
 	t.Setenv("APP_REPOSITORY_POSTGRES_NAME", "order_test")
+	t.Setenv("APP_CLIENT_CATALOG_GRPC_ADDRESS", "127.0.0.1:50051")
 	b, _ := newTestBuilder(t, t.Context())
 	b.BuildConfig()
 	if b.err != nil {

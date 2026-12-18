@@ -21,10 +21,14 @@ func TestLoggingConfiguration(t *testing.T) {
 	t.Setenv("APP_REPOSITORY_POSTGRES_USERNAME", "order_test")
 	t.Setenv("APP_REPOSITORY_POSTGRES_PASSWORD", "order_test")
 	t.Setenv("APP_REPOSITORY_POSTGRES_NAME", "order_test")
+	t.Setenv("APP_CLIENT_CATALOG_GRPC_ADDRESS", "127.0.0.1:50051")
 	t.Setenv("APP_MONITOR_LOG_LEVEL", "error")
 	var output bytes.Buffer
 	if err := Load(LoadArgs{Output: &output}); err != nil {
 		t.Fatal(err)
+	}
+	if Root.Client.Catalog.GrpcAddress != "127.0.0.1:50051" {
+		t.Fatalf("catalog address was not loaded: %q", Root.Client.Catalog.GrpcAddress)
 	}
 	var first map[string]any
 	if err := json.Unmarshal([]byte(strings.Split(output.String(), "\n")[0]), &first); err != nil {
